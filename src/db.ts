@@ -18,14 +18,20 @@ if (process.env.PGSSL === "true") pool.options.ssl = true;
 export const ident = (name: string): string => pg.escapeIdentifier(name);
 export const qualified = (schema: string, table: string): string => `${ident(schema)}.${ident(table)}`;
 
-/** Run one statement; readOnly wraps it in a READ ONLY transaction so the server rejects writes. */
+/** Run SQL; readOnly wraps a single statement in a READ ONLY transaction so the server rejects writes. */
 export async function run(sql: string, params: unknown[] = [], readOnly = false): Promise<pg.QueryResult> {
   const client = await pool.connect();
   try {
     if (!readOnly) return await client.query(sql, params);
     await client.query("BEGIN READ ONLY");
     try {
-      return await client.query(sql, params);
+      // The extended protocol accepts one statement only, so "COMMIT; ..." cannot leave the transaction.
+      const singleStatement: pg.QueryConfig & { queryMode: "extended" } = {
+        text: sql,
+        values: params,
+        queryMode: "extended"
+      };
+      return await client.query(singleStatement);
     } finally {
       await client.query("ROLLBACK");
     }
